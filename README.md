@@ -178,10 +178,10 @@ For more information, see the [GitHub Copilot CLI documentation](https://docs.gi
 1. Add the server:
 
    ```bash
-   claude mcp add --transport http mcp-admin https://mcp.svc.cloud.microsoft/admin
+   claude mcp add --transport http it-admin-mcp https://mcp.svc.cloud.microsoft/admin
    ```
 
-1. In Claude Code, run `/mcp`, select `mcp-admin`, and sign in with an account from your tenant. The first sign-in in a tenant must be an administrator's, to [grant admin consent](#clients-that-support-cimd).
+1. In Claude Code, run `/mcp`, select `it-admin-mcp`, and sign in with an account from your tenant. The first sign-in in a tenant must be an administrator's, to [grant admin consent](#clients-that-support-cimd).
 
 </details>
 
