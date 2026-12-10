@@ -29,7 +29,19 @@ The `/enterprise` endpoint keeps working for a few months, so you can migrate on
 1. **Update the client configuration.** Change the URL to `https://mcp.svc.cloud.microsoft/admin` and set your app's client ID, unless the client supports CIMD.
 1. **Sign in again**, so the client gets a token with the new permissions.
 1. **Verify** with a read question, such as *"How many users are in my tenant?"*.
-1. **Remove the `/enterprise` server entry** from your clients. After all your clients are migrated, [list](https://learn.microsoft.com/graph/api/oauth2permissiongrant-list) and [delete](https://learn.microsoft.com/graph/api/oauth2permissiongrant-delete) the delegated permission grants whose `resourceId` is the **Microsoft MCP Server for Enterprise** service principal, including those that Microsoft Entra PowerShell created for predefined clients such as Claude. The new endpoint doesn't use them.
+1. **Remove the `/enterprise` server entry** from your clients. After all your clients are migrated, delete the delegated permission grants that give your client apps the `MCP.*` scopes of **Microsoft MCP Server for Enterprise**. The new endpoint doesn't use them. Run this [Microsoft Graph PowerShell](https://learn.microsoft.com/powershell/microsoftgraph/installation) script for each client app ID. It deletes only the grants whose resource is Microsoft MCP Server for Enterprise, so the Microsoft Graph `MCP.Server.Access` permission isn't affected.
+
+   ```powershell
+   Connect-MgGraph -Scopes "Application.Read.All", "DelegatedPermissionGrant.ReadWrite.All"
+
+   $clientAppId = "<CLIENT_APP_ID>"
+   $client = Get-MgServicePrincipal -Filter "appId eq '$clientAppId'"
+   $mcpEnterprise = Get-MgServicePrincipal -Filter "appId eq 'e8c77dc2-69b3-43f4-bc51-3213c9d915b4'"
+
+   Get-MgOauth2PermissionGrant -Filter "clientId eq '$($client.Id)'" -All |
+       Where-Object ResourceId -eq $mcpEnterprise.Id |
+       ForEach-Object { Remove-MgOauth2PermissionGrant -OAuth2PermissionGrantId $_.Id }
+   ```
 
 ## Register and configure an MCP client
 
