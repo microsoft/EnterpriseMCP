@@ -35,8 +35,8 @@ The `/enterprise` endpoint keeps working for a few months, so you can migrate on
    Connect-MgGraph -Scopes "Application.Read.All", "DelegatedPermissionGrant.ReadWrite.All"
 
    $clientAppId = "<CLIENT_APP_ID>"
-   $client = Get-MgServicePrincipal -Filter "appId eq '$clientAppId'"
-   $mcpEnterprise = Get-MgServicePrincipal -Filter "appId eq 'e8c77dc2-69b3-43f4-bc51-3213c9d915b4'"
+   $client = Get-MgServicePrincipal -Filter "appId eq '$clientAppId'" -Property Id
+   $mcpEnterprise = Get-MgServicePrincipal -Filter "appId eq 'e8c77dc2-69b3-43f4-bc51-3213c9d915b4'" -Property Id
 
    Get-MgOauth2PermissionGrant -Filter "clientId eq '$($client.Id)'" -All |
        Where-Object ResourceId -eq $mcpEnterprise.Id |
