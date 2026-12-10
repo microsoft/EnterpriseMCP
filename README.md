@@ -16,7 +16,7 @@ IT administrators and developers use it to query and administer their tenant fro
 1. **Write actions**: tools for `POST`, `PUT`, `PATCH`, and `DELETE` requests. You choose which tools each agent exposes.
 1. **Human in the loop**: every write action asks the user for confirmation through [MCP elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation).
 1. **Request headers**: tools accept Graph request headers as input, such as `If-Match` with an ETag.
-1. **Just-in-time access**: the `request_access` tool requests a PIM role activation or a new permission grant for the MCP client when the user lacks access.
+1. **Just-in-time access**: the `request_access` tool initiates step-up consent for missing delegated Microsoft Graph permissions or requests task-scoped access through [Microsoft Entra Dynamic permissions (preview)](https://learn.microsoft.com/entra/id-governance/dynamic-permissions-overview#task-scoped-permission-assignment-based-on-intent) for supported resources.
 1. **Simpler setup**: no MCP Server service principal to provision and no PowerShell module. Register an app, add permissions, and grant consent.
 
 ## Migrate from Microsoft MCP Server for Enterprise
@@ -221,12 +221,12 @@ It exposes these tools:
 | `microsoft_graph_put`             | Creates or replaces resources with Microsoft Graph `PUT` requests.                                                   |
 | `microsoft_graph_patch`           | Updates resources with Microsoft Graph `PATCH` requests.                                                             |
 | `microsoft_graph_delete`          | Deletes resources with Microsoft Graph `DELETE` requests.                                                            |
-| `request_access`                  | Requests missing access: a PIM role activation or a new permission grant for the MCP client. |
+| `request_access`                  | Initiates step-up consent for missing delegated Microsoft Graph permissions or requests task-scoped access through [Microsoft Entra Dynamic permissions (preview)](https://learn.microsoft.com/entra/id-governance/dynamic-permissions-overview#task-scoped-permission-assignment-based-on-intent) for supported resources, such as role assignments in Microsoft Azure or Snowflake. |
 
 - **Confirmation**: write tools (`post`, `put`, `patch`, and `delete`) ask the user to confirm through elicitation before calling Microsoft Graph. If the client doesn't support elicitation on MCP 2026-07-28, the write action is denied.
 - **Tool selection**: enable only the tools your agent needs. For example, an agent that onboards users can use `microsoft_graph_post` and `microsoft_graph_patch` with `User.ReadWrite.All`, without `microsoft_graph_delete`. Tool selection narrows what an agent can do; it never grants more than the app's Graph permissions and the user's roles allow.
 - **Request headers**: tools accept Microsoft Graph request headers, such as `If-Match` with an ETag for safe concurrent updates, or `ConsistencyLevel` for advanced queries.
-- **Request access**: `request_access` follows your existing policies: PIM activation settings and consent settings still apply.
+- **Request access**: `request_access` can [request missing permissions](#request-missing-permissions) through step-up consent or [Microsoft Entra Dynamic permissions](https://learn.microsoft.com/entra/id-governance/dynamic-permissions-overview#task-scoped-permission-assignment-based-on-intent).
 
 ## Current scope and capabilities
 
@@ -256,7 +256,12 @@ You control access in layers:
 1. **Tool selection**: each client or agent exposes only the tools you enable.
 1. **Confirmation**: users confirm every write action before it runs.
 
-When a user lacks access, the agent can call `request_access` to start the access request. The request still follows your PIM and consent policies.
+### Request missing permissions
+
+An AI application connected to Microsoft MCP Server for IT Admins can use `request_access` in two scenarios:
+
+- **Missing delegated Microsoft Graph permissions:** If a Microsoft Graph call made through the MCP server requires delegated permissions for which consent isn't granted, `request_access` initiates a step-up consent flow. The [user consent settings](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-user-consent?pivots=portal) for the tenant determine whether the user can grant consent. If they can't, they can request administrator approval when the [admin consent workflow](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-admin-consent-workflow) is enabled. Otherwise, the consent screen indicates that they can't proceed.
+- **Missing resource access beyond delegated Microsoft Graph permissions:** If the caller lacks access to a resource supported by [Microsoft Entra Dynamic permissions](https://learn.microsoft.com/entra/id-governance/dynamic-permissions-overview#task-scoped-permission-assignment-based-on-intent), `request_access` can submit an access request for the permissions needed to complete the task. This capability includes supported Microsoft and non-Microsoft resources accessed through other tools or MCP servers. For example, when Azure MCP returns an access-denied response for a supported resource, the tool instructions encourage the AI application to use `request_access`. Dynamic permissions evaluates the request against organizational policies. Submitting a request alone doesn't grant access. After access is delivered, the application can retry the operation through the original tool or MCP server.
 
 ## Troubleshooting
 
