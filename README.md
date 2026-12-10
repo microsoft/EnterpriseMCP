@@ -100,8 +100,8 @@ Clients that use an app registration need their redirect URI under **Mobile and 
 | [GitHub Copilot app](https://github.com/github/app)  | `http://127.0.0.1` (add through the manifest)             | ❌                        | ✅                                       |
 | GitHub Copilot CLI                                   | `http://127.0.0.1` (add through the manifest)             | ❌                        | ✅                                       |
 | Claude Code                                          | Not needed                                                | ✅                        | ✅                                       |
-| ChatGPT                                              | `https://chatgpt.com/connector/oauth/<random_chars>`      | By end of January 2027    | ✅                                       |
-| Claude (claude.ai, desktop, and mobile app)          | `https://claude.ai/api/mcp/auth_callback`                 | Coming soon               | ❌ Denied: elicitation not supported yet |
+| ChatGPT                                              | `https://chatgpt.com/connector/oauth/<random_chars>`      | Not yet supported         | ✅                                       |
+| Claude (claude.ai, desktop, and mobile app)          | `https://claude.ai/api/mcp/auth_callback`                 | Not yet supported         | ❌ Denied: elicitation not supported yet |
 
 Entra ignores the port when matching `localhost` and `127.0.0.1` redirect URIs, so clients can use dynamic ports.
 
