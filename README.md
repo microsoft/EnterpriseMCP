@@ -16,25 +16,40 @@ IT administrators and developers use it to query and administer their tenant fro
 1. **Write actions**: tools for `POST`, `PUT`, `PATCH`, and `DELETE` requests. You choose which tools each agent exposes.
 1. **Human in the loop**: every write action asks the user for confirmation through [MCP elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation).
 1. **Request headers**: tools accept Graph request headers as input, such as `If-Match` with an ETag.
-1. **Just-in-time access**: the `request_access` tool requests an access package, a PIM role activation, or a new permission grant for the MCP client when the user lacks access.
-1. **Simpler setup**: no MCP Server service principal to provision and no PowerShell module. Register an app, add permissions, and grant consent.
+1. **Just-in-time access**: the `request_access` tool initiates step-up consent for missing delegated Microsoft Graph permissions or requests task-scoped access through [Microsoft Entra Dynamic permissions (preview)](https://learn.microsoft.com/entra/id-governance/dynamic-permissions-overview#task-scoped-permission-assignment-based-on-intent) for supported resources.
+1. **Simpler setup**: no MCP Server service principal to provision and no PowerShell module. Register an app, add permissions, and grant consent. Clients that support [CIMD](#clients-that-support-cimd), such as Claude Code, don't need an app registration.
 
 ## Migrate from Microsoft MCP Server for Enterprise
 
 The `/enterprise` endpoint keeps working for a few months, so you can migrate one client at a time:
 
-1. **Prepare an app registration.** Follow [Register and configure an MCP client](#register-and-configure-an-mcp-client). You can reuse an existing custom app if its redirect URI matches the [Supported clients](#supported-clients) table. The Visual Studio Code default app isn't supported: every client needs your own app registration.
-1. **Map your permissions.** For each `MCP.<permission>` scope your client had, add the equivalent Microsoft Graph delegated permission `<permission>`. For example, `MCP.User.Read.All` becomes `User.Read.All`. Also add the three [required permissions](#required-permissions).
+1. **Prepare an app registration.** Follow [Register and configure an MCP client](#register-and-configure-an-mcp-client). You can reuse an existing custom app if its redirect URI matches the [Supported clients](#supported-clients) table. The Visual Studio Code default app isn't supported. Clients that support CIMD skip the app registration; see [Clients that support CIMD](#clients-that-support-cimd) for consent and permissions.
+1. **Map your permissions.** For each `MCP.<permission>` scope your scenarios need, add the equivalent Microsoft Graph delegated permission `<permission>`. For example, `MCP.User.Read.All` becomes `User.Read.All`. Also add the two [required permissions](#required-permissions).
 1. **Grant admin consent** for the new permissions.
-1. **Update the client configuration.** Change the URL to `https://mcp.svc.cloud.microsoft/admin` and set your app's client ID.
+1. **Update the client configuration.** Change the URL to `https://mcp.svc.cloud.microsoft/admin` and set your app's client ID, unless the client supports CIMD.
 1. **Sign in again**, so the client gets a token with the new permissions.
 1. **Verify** with a read question, such as *"How many users are in my tenant?"*.
-1. **Remove the `/enterprise` server entry** from your clients. After all your clients are migrated, you can revoke the `MCP.*` grants from your app, because the new endpoint doesn't use them.
+1. **Remove the `/enterprise` server entry** from your clients. After all your clients are migrated, delete the delegated permission grants that give your client apps the `MCP.*` scopes of **Microsoft MCP Server for Enterprise**. The new endpoint doesn't use these grants, the MCP server service principal, or the Microsoft Entra PowerShell module. Run this [Microsoft Graph PowerShell](https://learn.microsoft.com/powershell/microsoftgraph/installation) script for each client app ID. It deletes only the grants whose resource is Microsoft MCP Server for Enterprise, so the Microsoft Graph `MCP.Server.Access` permission isn't affected.
+
+   ```powershell
+   Connect-MgGraph -Scopes "Application.Read.All", "DelegatedPermissionGrant.ReadWrite.All"
+
+   $clientAppId = "<CLIENT_APP_ID>"
+   $client = Get-MgServicePrincipal -Filter "appId eq '$clientAppId'" -Property Id
+   $mcpEnterprise = Get-MgServicePrincipal -Filter "appId eq 'e8c77dc2-69b3-43f4-bc51-3213c9d915b4'" -Property Id
+
+   $legacyMcpGrants = Get-MgOauth2PermissionGrant -Filter "clientId eq '$($client.Id)'" -All |
+       Where-Object ResourceId -eq $mcpEnterprise.Id
+
+   $legacyMcpGrants | Format-Table Id, Scope, ResourceId
+
+   $legacyMcpGrants |
+       ForEach-Object { Remove-MgOauth2PermissionGrant -OAuth2PermissionGrantId $_.Id }
+   ```
 
 ## Register and configure an MCP client
 
-Each MCP client needs an app registration in your tenant. Dynamic Client Registration (DCR) isn't supported.
-Support for Client ID Metadata Documents (CIMD) is coming shortly for third-party clients such as ChatGPT and Claude, and will make the app registration optional for them. Visual Studio Code and GitHub Copilot will still require an app registration.
+MCP clients that support [CIMD](#clients-that-support-cimd), such as Claude Code, don't need an app registration. Every other client needs an app registration in your tenant. Dynamic Client Registration (DCR) isn't supported.
 
 An administrator completes these steps once per tenant for each client app:
 
@@ -44,7 +59,7 @@ An administrator completes these steps once per tenant for each client app:
    Don't add the redirect URI under **Web**: Entra treats Web apps as **confidential clients** and requires a client secret at sign-in.
    The portal doesn't accept `http://127.0.0.1`. To add it, edit `replyUrlsWithType` in the [application manifest](https://learn.microsoft.com/entra/identity-platform/reply-url#prefer-127001-over-localhost).
 1. **Add permissions.** Go to **API permissions** > **Add a permission** > **Microsoft Graph** > **Delegated permissions**, and add:
-   - The three [required permissions](#required-permissions).
+   - The two [required permissions](#required-permissions).
    - The Graph permissions your scenarios need, such as `User.Read.All`, `Group.ReadWrite.All`, `Policy.Read.All`, or `DeviceManagementManagedDevices.Read.All`. See the [Microsoft Graph permissions reference](https://learn.microsoft.com/graph/permissions-reference).
 1. **[Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent).** `MCP.Server.Access` and every other permission that requires admin consent need it. Select **Grant admin consent for \<tenant\>** on the **API permissions** page. Alternatively, sign in from the client as an administrator and select **Consent on behalf of your organization**.
 1. **Restrict access (optional).** To allow only selected users, open the app in **Enterprise applications**, set **Assignment required?** to **Yes**, and [assign users or groups](https://learn.microsoft.com/entra/identity/enterprise-apps/assign-user-or-group-access-portal).
@@ -52,18 +67,26 @@ An administrator completes these steps once per tenant for each client app:
 
 Users then sign in with their work account when their client prompts them.
 
+### Clients that support CIMD
+
+A client that supports [Client ID Metadata Documents (CIMD)](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization#client-id-metadata-documents) identifies itself with its own metadata URL, so you don't register an app or set a client ID.
+
+1. **Grant admin consent.** An administrator signs in from the client first and selects **Consent on behalf of your organization** for the [required permissions](#required-permissions).
+1. **Add Graph permissions.** Users can get other Graph permissions through step-up consent with [`request_access`](#request-missing-permissions). Administrators can also set the client's Graph permissions on its **Agent identity** page in the Microsoft Entra admin center.
+
+See the [Supported clients](#supported-clients) table for which clients support CIMD.
+
 ### Required permissions
 
 | Microsoft Graph delegated permission      | Purpose                                                                                       |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `MCP.Server.Access`                       | Lets the client call Microsoft MCP Server for IT Admins. Requires admin consent.               |
 | `User.Read`                               | Signs in the user and reads their profile.                                                     |
-| `EntitlementMgmt-SubjectAccess.ReadWrite` | Lets `request_access` request access packages for the signed-in user.                          |
 
 The server advertises these permissions as OAuth scopes prefixed with its URL, and clients that use OAuth discovery request them automatically. If your client asks for scopes, enter:
 
 ```text
-https://mcp.svc.cloud.microsoft/admin/MCP.Server.Access https://mcp.svc.cloud.microsoft/admin/User.Read https://mcp.svc.cloud.microsoft/admin/EntitlementMgmt-SubjectAccess.ReadWrite
+https://mcp.svc.cloud.microsoft/admin/MCP.Server.Access https://mcp.svc.cloud.microsoft/admin/User.Read
 ```
 
 Clients don't need to request the other Graph permissions you consented to on the app registration.
@@ -73,7 +96,7 @@ Clients don't need to request the other Graph permissions you consented to on th
 | Property                   | Value                                                       | Notes                                                       |
 | -------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
 | MCP Endpoint               | `https://mcp.svc.cloud.microsoft/admin`                     | Configure in your client                                    |
-| MCP Client App Id          | \<The Application (client) ID of your app registration\>    | Required in every client                                    |
+| MCP Client App Id          | \<The Application (client) ID of your app registration\>    | Not needed for [clients that support CIMD](#clients-that-support-cimd) |
 | Redirect URI (Reply URL)   | See [Supported clients](#supported-clients)                 | Required on your app registration                           |
 | Scopes                     | See [Required permissions](#required-permissions)           | Discovered automatically by most clients                    |
 | Token endpoint auth method | `client_secret_post`                                        | Required in some clients, such as ChatGPT; leave the secret empty |
@@ -81,20 +104,20 @@ Clients don't need to request the other Graph permissions you consented to on th
 
 ## Supported clients
 
-Microsoft MCP Server for IT Admins works with any MCP client that supports OAuth with a pre-registered client ID.
+Microsoft MCP Server for IT Admins works with any MCP client that supports OAuth with [CIMD](#clients-that-support-cimd) or a pre-registered client ID.
 **Write actions** also require a client that supports elicitation on the latest MCP protocol version, [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28), which is stateless. In clients without that support, read tools work but write actions are denied. As clients adopt the latest MCP standard, write actions are enabled automatically, with no change on your side.
 Even a supported client can fall back to an earlier protocol version when it connects. Write actions are then denied for that connection; see [Troubleshooting](#troubleshooting).
 
-Add each redirect URI under **Mobile and desktop applications** in your app registration.
+Clients that use an app registration need their redirect URI under **Mobile and desktop applications**.
 
-| Client                                               | Redirect URI                                              | Write actions                            |
-| ---------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------- |
-| Visual Studio Code                                   | `http://localhost`                                        | ✅                                       |
-| [GitHub Copilot app](https://github.com/github/app)  | `http://127.0.0.1` (add through the manifest)             | ✅                                       |
-| GitHub Copilot CLI                                   | `http://127.0.0.1` (add through the manifest)             | ✅                                       |
-| Claude Code                                          | `http://localhost/callback`                               | ✅                                       |
-| ChatGPT                                              | `https://chatgpt.com/connector/oauth/<random_chars>`      | ✅                                       |
-| Claude (claude.ai, desktop, and mobile app)          | `https://claude.ai/api/mcp/auth_callback`                 | ❌ Denied: elicitation not supported yet |
+| Client                                               | Redirect URI                                              | CIMD                      | Write actions                            |
+| ---------------------------------------------------- | --------------------------------------------------------- | ------------------------- | ---------------------------------------- |
+| Visual Studio Code                                   | `http://localhost`                                        | ❌                        | ✅                                       |
+| [GitHub Copilot app](https://github.com/github/app)  | `http://127.0.0.1` (add through the manifest)             | ❌                        | ✅                                       |
+| GitHub Copilot CLI                                   | `http://127.0.0.1` (add through the manifest)             | ❌                        | ✅                                       |
+| Claude Code                                          | Not needed                                                | ✅                        | ✅                                       |
+| ChatGPT                                              | `https://chatgpt.com/connector/oauth/<random_chars>`      | Not yet supported         | ✅                                       |
+| Claude (claude.ai, desktop, and mobile app)          | `https://claude.ai/api/mcp/auth_callback`                 | Not yet supported         | ❌ Denied: elicitation not supported yet |
 
 Entra ignores the port when matching `localhost` and `127.0.0.1` redirect URIs, so clients can use dynamic ports.
 
@@ -168,14 +191,13 @@ For more information, see the [GitHub Copilot CLI documentation](https://docs.gi
 <details>
 <summary><b>Claude Code</b></summary>
 
-1. [Register an app](#register-and-configure-an-mcp-client) with `http://localhost/callback` as the redirect URI under **Mobile and desktop applications**.
-1. Add the server, replacing the client ID:
+1. Add the server:
 
    ```bash
-   claude mcp add --transport http --client-id <REGISTERED_APP_CLIENT_ID> mcp-admin https://mcp.svc.cloud.microsoft/admin
+   claude mcp add --transport http it-admin-mcp https://mcp.svc.cloud.microsoft/admin
    ```
 
-1. In Claude Code, run `/mcp`, select `mcp-admin`, and sign in with an account from your tenant.
+1. In Claude Code, run `/mcp`, select `it-admin-mcp`, and sign in with an account from your tenant. The first sign-in in a tenant must be an administrator's, to [grant admin consent](#clients-that-support-cimd).
 
 </details>
 
@@ -222,12 +244,12 @@ It exposes these tools:
 | `microsoft_graph_put`             | Creates or replaces resources with Microsoft Graph `PUT` requests.                                                   |
 | `microsoft_graph_patch`           | Updates resources with Microsoft Graph `PATCH` requests.                                                             |
 | `microsoft_graph_delete`          | Deletes resources with Microsoft Graph `DELETE` requests.                                                            |
-| `request_access`                  | Requests missing access: an access package assignment, a PIM role activation, or a new permission grant for the MCP client. |
+| `request_access`                  | Initiates step-up consent for missing delegated Microsoft Graph permissions or requests task-scoped access through [Microsoft Entra Dynamic permissions (preview)](https://learn.microsoft.com/entra/id-governance/dynamic-permissions-overview#task-scoped-permission-assignment-based-on-intent) for supported resources, such as role assignments in Microsoft Azure or Snowflake. |
 
 - **Confirmation**: write tools (`post`, `put`, `patch`, and `delete`) ask the user to confirm through elicitation before calling Microsoft Graph. If the client doesn't support elicitation on MCP 2026-07-28, the write action is denied.
 - **Tool selection**: enable only the tools your agent needs. For example, an agent that onboards users can use `microsoft_graph_post` and `microsoft_graph_patch` with `User.ReadWrite.All`, without `microsoft_graph_delete`. Tool selection narrows what an agent can do; it never grants more than the app's Graph permissions and the user's roles allow.
 - **Request headers**: tools accept Microsoft Graph request headers, such as `If-Match` with an ETag for safe concurrent updates, or `ConsistencyLevel` for advanced queries.
-- **Request access**: `request_access` follows your existing policies: access package approvals, PIM activation settings, and consent settings still apply.
+- **Request access**: `request_access` can [request missing permissions](#request-missing-permissions) through step-up consent or [Microsoft Entra Dynamic permissions](https://learn.microsoft.com/entra/id-governance/dynamic-permissions-overview#task-scoped-permission-assignment-based-on-intent).
 
 ## Current scope and capabilities
 
@@ -257,7 +279,14 @@ You control access in layers:
 1. **Tool selection**: each client or agent exposes only the tools you enable.
 1. **Confirmation**: users confirm every write action before it runs.
 
-When a user lacks access, the agent can call `request_access` to start the access request. The request still follows your approval, PIM, and consent policies.
+### Request missing permissions
+
+An AI application connected to Microsoft MCP Server for IT Admins can use `request_access` in two scenarios:
+
+- **Missing delegated Microsoft Graph permissions:** If a Microsoft Graph call made through the MCP server requires delegated permissions for which consent isn't granted, `request_access` initiates a step-up consent flow. The [user consent settings](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-user-consent?pivots=portal) for the tenant determine whether the user can grant consent. If they can't, they can request administrator approval when the [admin consent workflow](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-admin-consent-workflow) is enabled. Otherwise, the consent screen indicates that they can't proceed.
+- **Missing resource access beyond delegated Microsoft Graph permissions:** If the caller lacks access to a resource supported by [Microsoft Entra Dynamic permissions](https://learn.microsoft.com/entra/id-governance/dynamic-permissions-overview#task-scoped-permission-assignment-based-on-intent), `request_access` can submit an access request for the permissions needed to complete the task. This capability includes supported Microsoft and non-Microsoft resources accessed through other tools or MCP servers. For example, when Azure MCP returns an access-denied response for a supported resource, the tool instructions encourage the AI application to use `request_access`. Dynamic permissions evaluates the request against organizational policies. Submitting a request alone doesn't grant access. After access is delivered, the application can retry the operation through the original tool or MCP server.
+
+Clients that connect through [CIMD](#clients-that-support-cimd) are registered as agent identities, so some high-risk Microsoft Graph permissions can't be granted to them. For the list, see [Microsoft Graph permissions blocked for agents](https://learn.microsoft.com/graph/api/resources/agentid-platform-overview#microsoft-graph-permissions-blocked-for-agents).
 
 ## Troubleshooting
 
@@ -265,10 +294,11 @@ When a user lacks access, the agent can call `request_access` to start the acces
 | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AADSTS50011`: redirect URI mismatch                                    | Add your client's redirect URI from the [Supported clients](#supported-clients) table under **Mobile and desktop applications**. Add `http://127.0.0.1` through the manifest.                            |
 | `AADSTS7000218`: request body must contain `client_assertion` or `client_secret` | The redirect URI is under **Web**, so Entra expects a secret. Move it to **Mobile and desktop applications**.                                                                                   |
+| `AADSTS650057`: invalid resource                                        | The client's app registration doesn't list the permissions that the client requests. Check that the client is configured with the client ID of your own app registration, not a vendor's app, and that your app has the two [required permissions](#required-permissions). |
 | `AADSTS65001`: consent required                                         | [Grant admin consent](#register-and-configure-an-mcp-client) for `MCP.Server.Access` and the other permissions that require it.                                                                         |
 | `AADSTS50105`: user not assigned                                        | **Assignment required?** is set to **Yes** and the user isn't assigned. Assign the user or one of their groups to the app.                                                                                 |
 | Invalid scope error                                                     | The client still uses the old configuration (`api://e8c77dc2-69b3-43f4-bc51-3213c9d915b4/.default` or `MCP.*` scopes). Remove the server, add it again with the `/admin` URL, and sign in again.         |
-| Microsoft Graph returns `403 Forbidden`                                 | The app lacks the Graph permission, or the user lacks the role. Add the permission and grant consent, activate the role in PIM, or let the agent call `request_access`.                                    |
+| Microsoft Graph returns `403 Forbidden`                                 | The app lacks the Graph permission, or the user lacks the role. Add the permission and grant consent, or let the agent call [`request_access`](#request-missing-permissions) to request it.                                    |
 | Write action denied, or no confirmation prompt                          | The client doesn't support elicitation on MCP protocol version 2026-07-28. Use a client that supports write actions in the [Supported clients](#supported-clients) table.                                 |
 | Write action denied in a client that supports write actions             | The client fell back to an earlier MCP protocol version when it connected, so elicitation isn't available. Check the client's MCP logs for the negotiated protocol version, update the client to its latest version, and restart the server connection. |
 
