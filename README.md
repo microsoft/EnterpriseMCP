@@ -17,24 +17,23 @@ IT administrators and developers use it to query and administer their tenant fro
 1. **Human in the loop**: every write action asks the user for confirmation through [MCP elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation).
 1. **Request headers**: tools accept Graph request headers as input, such as `If-Match` with an ETag.
 1. **Just-in-time access**: the `request_access` tool initiates step-up consent for missing delegated Microsoft Graph permissions or requests task-scoped access through [Microsoft Entra Dynamic permissions (preview)](https://learn.microsoft.com/entra/id-governance/dynamic-permissions-overview#task-scoped-permission-assignment-based-on-intent) for supported resources.
-1. **Simpler setup**: no MCP Server service principal to provision and no PowerShell module. Register an app, add permissions, and grant consent.
+1. **Simpler setup**: no MCP Server service principal to provision and no PowerShell module. Register an app, add permissions, and grant consent. Clients that support [CIMD](#clients-that-support-cimd), such as Claude Code, don't need an app registration.
 
 ## Migrate from Microsoft MCP Server for Enterprise
 
 The `/enterprise` endpoint keeps working for a few months, so you can migrate one client at a time:
 
-1. **Prepare an app registration.** Follow [Register and configure an MCP client](#register-and-configure-an-mcp-client). You can reuse an existing custom app if its redirect URI matches the [Supported clients](#supported-clients) table. The Visual Studio Code default app isn't supported: every client needs your own app registration.
+1. **Prepare an app registration.** Follow [Register and configure an MCP client](#register-and-configure-an-mcp-client). You can reuse an existing custom app if its redirect URI matches the [Supported clients](#supported-clients) table. The Visual Studio Code default app isn't supported. Clients that support CIMD skip the app registration; see [Clients that support CIMD](#clients-that-support-cimd) for consent and permissions.
 1. **Map your permissions.** For each `MCP.<permission>` scope your scenarios need, add the equivalent Microsoft Graph delegated permission `<permission>`. For example, `MCP.User.Read.All` becomes `User.Read.All`. Also add the two [required permissions](#required-permissions).
 1. **Grant admin consent** for the new permissions.
-1. **Update the client configuration.** Change the URL to `https://mcp.svc.cloud.microsoft/admin` and set your app's client ID.
+1. **Update the client configuration.** Change the URL to `https://mcp.svc.cloud.microsoft/admin` and set your app's client ID, unless the client supports CIMD.
 1. **Sign in again**, so the client gets a token with the new permissions.
 1. **Verify** with a read question, such as *"How many users are in my tenant?"*.
 1. **Remove the `/enterprise` server entry** from your clients. After all your clients are migrated, [list](https://learn.microsoft.com/graph/api/oauth2permissiongrant-list) and [delete](https://learn.microsoft.com/graph/api/oauth2permissiongrant-delete) the delegated permission grants whose `resourceId` is the **Microsoft MCP Server for Enterprise** service principal, including those that Microsoft Entra PowerShell created for predefined clients such as Claude. The new endpoint doesn't use them.
 
 ## Register and configure an MCP client
 
-Each MCP client needs an app registration in your tenant. Dynamic Client Registration (DCR) isn't supported.
-Support for Client ID Metadata Documents (CIMD) is coming shortly for third-party clients such as ChatGPT and Claude, and will make the app registration optional for them. Visual Studio Code and GitHub Copilot will still require an app registration.
+MCP clients that support [CIMD](#clients-that-support-cimd), such as Claude Code, don't need an app registration. Every other client needs an app registration in your tenant. Dynamic Client Registration (DCR) isn't supported.
 
 An administrator completes these steps once per tenant for each client app:
 
@@ -51,6 +50,15 @@ An administrator completes these steps once per tenant for each client app:
 1. **Configure your client** with the server URL and the app's **Application (client) ID**, as described in [Supported clients](#supported-clients).
 
 Users then sign in with their work account when their client prompts them.
+
+### Clients that support CIMD
+
+A client that supports [Client ID Metadata Documents (CIMD)](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization#client-id-metadata-documents) identifies itself with its own metadata URL, so you don't register an app or set a client ID.
+
+1. **Grant admin consent.** An administrator signs in from the client first and selects **Consent on behalf of your organization** for the [required permissions](#required-permissions).
+1. **Add Graph permissions.** Users can get other Graph permissions through step-up consent with [`request_access`](#request-missing-permissions). Administrators can also set the client's Graph permissions on its **Agent identity** page in the Microsoft Entra admin center.
+
+See the [Supported clients](#supported-clients) table for which clients support CIMD.
 
 ### Required permissions
 
@@ -72,7 +80,7 @@ Clients don't need to request the other Graph permissions you consented to on th
 | Property                   | Value                                                       | Notes                                                       |
 | -------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
 | MCP Endpoint               | `https://mcp.svc.cloud.microsoft/admin`                     | Configure in your client                                    |
-| MCP Client App Id          | \<The Application (client) ID of your app registration\>    | Required in every client                                    |
+| MCP Client App Id          | \<The Application (client) ID of your app registration\>    | Not needed for [clients that support CIMD](#clients-that-support-cimd) |
 | Redirect URI (Reply URL)   | See [Supported clients](#supported-clients)                 | Required on your app registration                           |
 | Scopes                     | See [Required permissions](#required-permissions)           | Discovered automatically by most clients                    |
 | Token endpoint auth method | `client_secret_post`                                        | Required in some clients, such as ChatGPT; leave the secret empty |
@@ -80,20 +88,20 @@ Clients don't need to request the other Graph permissions you consented to on th
 
 ## Supported clients
 
-Microsoft MCP Server for IT Admins works with any MCP client that supports OAuth with a pre-registered client ID.
+Microsoft MCP Server for IT Admins works with any MCP client that supports OAuth with [CIMD](#clients-that-support-cimd) or a pre-registered client ID.
 **Write actions** also require a client that supports elicitation on the latest MCP protocol version, [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28), which is stateless. In clients without that support, read tools work but write actions are denied. As clients adopt the latest MCP standard, write actions are enabled automatically, with no change on your side.
 Even a supported client can fall back to an earlier protocol version when it connects. Write actions are then denied for that connection; see [Troubleshooting](#troubleshooting).
 
-Add each redirect URI under **Mobile and desktop applications** in your app registration.
+Clients that use an app registration need their redirect URI under **Mobile and desktop applications**.
 
-| Client                                               | Redirect URI                                              | Write actions                            |
-| ---------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------- |
-| Visual Studio Code                                   | `http://localhost`                                        | ✅                                       |
-| [GitHub Copilot app](https://github.com/github/app)  | `http://127.0.0.1` (add through the manifest)             | ✅                                       |
-| GitHub Copilot CLI                                   | `http://127.0.0.1` (add through the manifest)             | ✅                                       |
-| Claude Code                                          | `http://localhost/callback`                               | ✅                                       |
-| ChatGPT                                              | `https://chatgpt.com/connector/oauth/<random_chars>`      | ✅                                       |
-| Claude (claude.ai, desktop, and mobile app)          | `https://claude.ai/api/mcp/auth_callback`                 | ❌ Denied: elicitation not supported yet |
+| Client                                               | Redirect URI                                              | CIMD                      | Write actions                            |
+| ---------------------------------------------------- | --------------------------------------------------------- | ------------------------- | ---------------------------------------- |
+| Visual Studio Code                                   | `http://localhost`                                        | ❌                        | ✅                                       |
+| [GitHub Copilot app](https://github.com/github/app)  | `http://127.0.0.1` (add through the manifest)             | ❌                        | ✅                                       |
+| GitHub Copilot CLI                                   | `http://127.0.0.1` (add through the manifest)             | ❌                        | ✅                                       |
+| Claude Code                                          | Not needed                                                | ✅                        | ✅                                       |
+| ChatGPT                                              | `https://chatgpt.com/connector/oauth/<random_chars>`      | By end of January 2027    | ✅                                       |
+| Claude (claude.ai, desktop, and mobile app)          | `https://claude.ai/api/mcp/auth_callback`                 | Coming soon               | ❌ Denied: elicitation not supported yet |
 
 Entra ignores the port when matching `localhost` and `127.0.0.1` redirect URIs, so clients can use dynamic ports.
 
@@ -167,14 +175,13 @@ For more information, see the [GitHub Copilot CLI documentation](https://docs.gi
 <details>
 <summary><b>Claude Code</b></summary>
 
-1. [Register an app](#register-and-configure-an-mcp-client) with `http://localhost/callback` as the redirect URI under **Mobile and desktop applications**.
-1. Add the server, replacing the client ID:
+1. Add the server:
 
    ```bash
-   claude mcp add --transport http --client-id <REGISTERED_APP_CLIENT_ID> mcp-admin https://mcp.svc.cloud.microsoft/admin
+   claude mcp add --transport http mcp-admin https://mcp.svc.cloud.microsoft/admin
    ```
 
-1. In Claude Code, run `/mcp`, select `mcp-admin`, and sign in with an account from your tenant.
+1. In Claude Code, run `/mcp`, select `mcp-admin`, and sign in with an account from your tenant. The first sign-in in a tenant must be an administrator's, to [grant admin consent](#clients-that-support-cimd).
 
 </details>
 
